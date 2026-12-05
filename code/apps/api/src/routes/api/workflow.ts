@@ -8,7 +8,7 @@ import {
   getWorkflowEdges,
   getLatestWorkflowRun,
   getNodeResults,
-  type Set,
+  type Set as DbSet,
 } from "@repo/db";
 
 const router: Router = Router();
@@ -25,7 +25,7 @@ function parseIntParam(value: string): number | undefined {
 async function assertOwnership(
   userId: number,
   setId: number,
-): Promise<{ ok: true; set: Set } | { ok: false; status: number; message: string }> {
+): Promise<{ ok: true; set: DbSet } | { ok: false; status: number; message: string }> {
   const set = await getSetById(setId);
   if (!set) return { ok: false, status: 404, message: "Set not found" };
   if (set.userId !== userId) return { ok: false, status: 403, message: "Forbidden" };

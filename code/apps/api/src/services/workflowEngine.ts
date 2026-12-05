@@ -67,8 +67,10 @@ interface GraphEdge {
 /**
  * Topological sort of the workflow graph. Returns nodes in execution order,
  * grouped by layer (nodes in the same layer can run in parallel).
+ * If the graph contains a cycle, the nodes on or downstream of the cycle are
+ * not included in the returned layers.
  */
-function topologicalSort(
+export function topologicalSort(
   nodes: GraphNode[],
   edges: GraphEdge[],
 ): GraphNode[][] {
@@ -152,14 +154,6 @@ async function buildGenerationInput(
     data: { records },
   };
 
-  logger.info({
-    message: "Workflow: buildGenerationInput",
-    templateName,
-    withdpx: input.withdpx,
-    heightpx: input.heightpx,
-    recordKeys: Object.keys(records),
-  });
-
   return input;
 }
 
@@ -171,15 +165,6 @@ async function executeTemplateNode(
   const templateName = config.templateName as string;
   const widthPx = (config.widthPx as number) ?? 1200;
   const heightPx = (config.heightPx as number) ?? 800;
-
-  logger.info({
-    message: "Workflow: executing template node",
-    nodeId: node.nodeId,
-    templateName,
-    widthPx,
-    heightPx,
-    config,
-  });
 
   if (!templateName) {
     return {
@@ -346,6 +331,28 @@ export async function fireWorkflow(
 
   // Topological sort
   const layers = topologicalSort(graphNodes, graphEdges);
+
+  // Cycle guard: nodes on or downstream of a cycle never reach in-degree 0
+  // and are missing from the layers. Fail the run and report them instead of
+  // silently skipping them.
+  const sortedIds = new Set(layers.flat().map((n) => n.nodeId));
+  if (sortedIds.size < graphNodes.length) {
+    const cycleError = "Workflow graph contains a cycle";
+    const nodeResults: NodeExecutionResult[] = [];
+    for (const node of graphNodes) {
+      if (sortedIds.has(node.nodeId)) continue;
+      const record = await createNodeResult(run.id, node.nodeId, node.type);
+      await updateNodeResult(record.id, {
+        status: "failed",
+        error: cycleError,
+        completedAt: new Date(),
+      });
+      nodeResults.push({ nodeId: node.nodeId, type: node.type, status: "failed", error: cycleError });
+    }
+    await completeWorkflowRun(run.id, "failed");
+    logger.error({ message: "Workflow run failed: cycle detected", setId: ctx.set.id, runId: run.id });
+    return { runId: run.id, status: "failed", nodeResults, hookFailures: [] };
+  }
 
   // Track rendered images for destination nodes
   let renderedImages: Array<{ name: string; template: string }> = [];
