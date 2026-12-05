@@ -40,3 +40,13 @@ export async function uploadTemplate(file: File): Promise<TemplateUploadResponse
 export async function getTemplateFields(filename: string): Promise<{ success: true; fields: string[] }> {
   return apiFetch<{ success: true; fields: string[] }>(`/api/template/fields/${encodeURIComponent(filename)}`);
 }
+
+export async function updateTemplate(
+  id: number,
+  content: string,
+): Promise<{ success: true; template: Template }> {
+  return apiFetch<{ success: true; template: Template }>(`/api/template/${id}`, {
+    method: "PUT",
+    body: JSON.stringify({ content }),
+  });
+}

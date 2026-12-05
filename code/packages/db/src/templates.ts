@@ -16,6 +16,17 @@ export async function createTemplate(userId: number, name: string, content: stri
   return result[0] || null;
 }
 
+// Get a template by id
+export async function getTemplateById(id: number): Promise<Template | null> {
+  const result = await db
+    .select()
+    .from(templates)
+    .where(eq(templates.id, id))
+    .limit(1);
+
+  return result[0] || null;
+}
+
 // Get a template by name for a specific user
 export async function getTemplateByName(_userId: number, name: string): Promise<Template | null> {
   const result = await db
