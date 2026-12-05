@@ -6,7 +6,8 @@ import { Router } from "express";
 import { readFile } from "fs/promises";
 import multer from "multer";
 import path from "path";
-import { createTemplate, getTemplateByName, getTemplatesByUserId } from "@repo/db";
+import { createTemplate, getTemplateById, getTemplateByName, getTemplatesByUserId, updateTemplate } from "@repo/db";
+import { validateHtml } from "../../utils/html-validation";
 
 const router: Router = Router();
 
@@ -154,6 +155,100 @@ router.post("/upload", upload.single("template"), async (req, res) => {
             error: "Failed to upload template",
         });
     }
+});
+
+/**
+ * @openapi
+ * /api/template/{id}:
+ *   put:
+ *     summary: Update a template's HTML content
+ *     description: Replace the HTML content of a template owned by the authenticated user (e.g. after manual edits in the Studio). The content is validated like AI-generated HTML.
+ *     tags: [Templates]
+ *     security:
+ *       - apiKey: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *         description: Template id
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [content]
+ *             properties:
+ *               content: { type: string, description: "New HTML content for the template" }
+ *     responses:
+ *       200:
+ *         description: Template updated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean, example: true }
+ *                 template:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: integer }
+ *                     name: { type: string }
+ *                     content: { type: string }
+ *       400:
+ *         description: Missing content or HTML validation failed
+ *       401:
+ *         description: Unauthorized
+ *       403:
+ *         description: Forbidden - you don't own this template
+ *       404:
+ *         description: Template not found
+ *       500:
+ *         description: Failed to update template
+ */
+router.put("/:id", async (req, res) => {
+  try {
+    const userId = res.locals.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: "Invalid template id" });
+    }
+
+    const content = (req.body as { content?: unknown })?.content;
+    if (typeof content !== "string" || content.trim().length === 0) {
+      return res.status(400).json({ error: "content is required" });
+    }
+
+    const existing = await getTemplateById(id);
+    if (!existing) {
+      return res.status(404).json({ error: "Template not found" });
+    }
+    if (existing.userId !== userId) {
+      return res.status(403).json({ error: "You don't have access to this template" });
+    }
+
+    const validation = validateHtml(content);
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: "HTML validation failed",
+        details: validation.errors,
+      });
+    }
+
+    await saveTemplate(existing.name, content);
+    const template = await updateTemplate(id, content);
+
+    return res.json({ success: true, template });
+  } catch (error) {
+    logger.error({ error: error as Error });
+    return res.status(500).json({ error: "Failed to update template" });
+  }
 });
 
 /**

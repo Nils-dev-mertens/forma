@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -88,6 +88,13 @@ function TemplatesPage() {
                   <p className="text-xs text-muted-foreground">
                     {new Date(template.createdAt).toLocaleDateString()}
                   </p>
+                  <Link
+                    to="/studio"
+                    search={{ template: template.id }}
+                    className="mt-2 inline-block text-sm text-primary hover:underline"
+                  >
+                    Open in Studio
+                  </Link>
                 </li>
               ))}
             </ul>
