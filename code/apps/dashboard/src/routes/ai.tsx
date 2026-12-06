@@ -14,7 +14,8 @@ import {
   AI_MODELS,
   ApiError,
 } from "@/lib/api";
-import { getUser, type Profile } from "@/lib/api/profile";
+import { buildProfilePreviewData, getUser } from "@/lib/api/profile";
+import type { Profile } from "@/lib/api/profile";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/ai")({ component: AiTemplatePage });
@@ -57,31 +58,6 @@ function wrapHtmlForPreview(html: string): string {
   </head>
   <body>${html}</body>
 </html>`;
-}
-
-// Build a flat record of the user's profile values using the same `profile.*`
-// keys the server uses when rendering (e.g. profile.displayName,
-// profile.brandColors.primary). This is only used to produce a *visual* preview
-// — the original template (with its {{ }} placeholders) is never modified.
-function buildProfilePreviewData(profile: Profile | null): Record<string, string> {
-  const data: Record<string, string> = {};
-  if (!profile) return data;
-  if (profile.displayName) data["profile.displayName"] = profile.displayName;
-  if (profile.tagline) data["profile.tagline"] = profile.tagline;
-  if (profile.logo) data["profile.logo"] = profile.logo;
-  for (const [key, value] of Object.entries(profile.brandColors ?? {})) {
-    if (value) data[`profile.brandColors.${key}`] = value;
-  }
-  for (const [key, value] of Object.entries(profile.socialLinks ?? {})) {
-    if (value) data[`profile.socialLinks.${key}`] = value;
-  }
-  for (const [key, value] of Object.entries(profile.customData ?? {})) {
-    if (typeof value === "string") data[`profile.customData.${key}`] = value;
-    else if (typeof value === "number" || typeof value === "boolean") {
-      data[`profile.customData.${key}`] = String(value);
-    }
-  }
-  return data;
 }
 
 function escapeHtml(value: string): string {

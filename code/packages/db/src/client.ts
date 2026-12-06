@@ -178,6 +178,12 @@ export async function initializeDatabase() {
         user_id INTEGER NOT NULL UNIQUE,
         display_name TEXT,
         tagline TEXT,
+        industry TEXT,
+        brand_description TEXT,
+        brand_tones TEXT NOT NULL DEFAULT '[]',
+        target_audience TEXT NOT NULL DEFAULT '[]',
+        value_props TEXT NOT NULL DEFAULT '[]',
+        palette_type TEXT,
         brand_colors TEXT NOT NULL DEFAULT '{}',
         logo TEXT,
         social_links TEXT NOT NULL DEFAULT '{}',
@@ -207,6 +213,30 @@ export async function initializeDatabase() {
       }
     } catch (error) {
       console.warn("Could not migrate profiles.title/company:", error);
+    }
+
+    // Migrate: add the structured brand context columns to existing profiles tables.
+    try {
+      const existingProfileColumns = sqlite
+        .query("PRAGMA table_info(profiles)")
+        .all() as Array<{ name: string }>;
+      const hasColumn = (name: string) =>
+        existingProfileColumns.some((c) => c.name === name);
+      const additions: Array<[string, string]> = [
+        ["industry", "TEXT"],
+        ["brand_description", "TEXT"],
+        ["brand_tones", "TEXT NOT NULL DEFAULT '[]'"],
+        ["target_audience", "TEXT NOT NULL DEFAULT '[]'"],
+        ["value_props", "TEXT NOT NULL DEFAULT '[]'"],
+        ["palette_type", "TEXT"],
+      ];
+      for (const [name, definition] of additions) {
+        if (hasColumn(name)) continue;
+        db.run(`ALTER TABLE profiles ADD COLUMN ${name} ${definition};`);
+        console.log(`Added profiles.${name} column`);
+      }
+    } catch (error) {
+      console.warn("Could not migrate profiles brand context columns:", error);
     }
 
     // Migrate: create a profile for every existing user that does not have one.
