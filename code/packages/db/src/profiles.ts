@@ -17,9 +17,30 @@ export interface ProfileCustomData {
   [key: string]: unknown;
 }
 
+export const PALETTE_TYPES = [
+  "complementary",
+  "analogous",
+  "monochromatic",
+  "triadic",
+  "tetradic",
+  "split-complementary",
+  "custom",
+] as const;
+
+export type PaletteType = (typeof PALETTE_TYPES)[number];
+
+export const MAX_BRAND_DESCRIPTION_LENGTH = 1000;
+export const MAX_VALUE_PROPS = 5;
+
 export interface ProfileData {
   displayName?: string | null;
   tagline?: string | null;
+  industry?: string | null;
+  brandDescription?: string | null;
+  brandTones?: string[];
+  targetAudience?: string[];
+  valueProps?: string[];
+  paletteType?: PaletteType | null;
   brandColors?: ProfileBrandColors;
   logo?: string | null;
   socialLinks?: ProfileSocialLinks;
@@ -37,6 +58,12 @@ export async function createProfile(userId: number): Promise<Profile> {
       userId,
       displayName: null,
       tagline: null,
+      industry: null,
+      brandDescription: null,
+      brandTones: JSON.stringify([]),
+      targetAudience: JSON.stringify([]),
+      valueProps: JSON.stringify([]),
+      paletteType: null,
       brandColors: JSON.stringify({}),
       logo: null,
       socialLinks: JSON.stringify({}),
@@ -93,6 +120,18 @@ export async function updateProfile(
 
   if (data.displayName !== undefined) set.displayName = data.displayName ?? null;
   if (data.tagline !== undefined) set.tagline = data.tagline ?? null;
+  if (data.industry !== undefined) set.industry = data.industry ?? null;
+  if (data.brandDescription !== undefined) {
+    set.brandDescription = data.brandDescription ?? null;
+  }
+  if (data.paletteType !== undefined) set.paletteType = data.paletteType ?? null;
+  if (data.brandTones !== undefined) set.brandTones = JSON.stringify(data.brandTones);
+  if (data.targetAudience !== undefined) {
+    set.targetAudience = JSON.stringify(data.targetAudience);
+  }
+  if (data.valueProps !== undefined) {
+    set.valueProps = JSON.stringify(data.valueProps);
+  }
   if (data.logo !== undefined) set.logo = data.logo ?? null;
   if (data.brandColors !== undefined) {
     set.brandColors = JSON.stringify(data.brandColors ?? {});
@@ -119,6 +158,43 @@ export async function deleteProfile(userId: number): Promise<boolean> {
   const result = await db.delete(profiles).where(eq(profiles.userId, userId)).run();
   // @ts-ignore - changes property exists on the result
   return (result as any).changes > 0;
+}
+
+/**
+ * Decode a JSON column that stores a list of strings.
+ */
+export function decodeProfileStringList(raw: string | null | undefined): string[] {
+  try {
+    const parsed = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Decode the brand tone keyword list.
+ */
+export function decodeProfileBrandTones(profile: Profile): string[] {
+  return decodeProfileStringList(profile.brandTones);
+}
+
+/**
+ * Decode the target audience tag list.
+ */
+export function decodeProfileTargetAudience(profile: Profile): string[] {
+  return decodeProfileStringList(profile.targetAudience);
+}
+
+/**
+ * Decode the value proposition list.
+ */
+export function decodeProfileValueProps(profile: Profile): string[] {
+  return decodeProfileStringList(profile.valueProps);
 }
 
 /**
@@ -173,7 +249,26 @@ export function profileToRecords(profile: Profile): Record<string, string> {
 
   if (profile.displayName) records["profile.displayName"] = profile.displayName;
   if (profile.tagline) records["profile.tagline"] = profile.tagline;
+  if (profile.industry) records["profile.industry"] = profile.industry;
+  if (profile.brandDescription) {
+    records["profile.brandDescription"] = profile.brandDescription;
+  }
+  if (profile.paletteType) records["profile.paletteType"] = profile.paletteType;
   if (profile.logo) records["profile.logo"] = profile.logo;
+
+  const brandTones = decodeProfileBrandTones(profile);
+  if (brandTones.length > 0) records["profile.brandTones"] = brandTones.join(", ");
+
+  const targetAudience = decodeProfileTargetAudience(profile);
+  if (targetAudience.length > 0) {
+    records["profile.targetAudience"] = targetAudience.join(", ");
+  }
+
+  const valueProps = decodeProfileValueProps(profile);
+  if (valueProps.length > 0) records["profile.valueProps"] = valueProps.join(", ");
+  valueProps.forEach((value, index) => {
+    records[`profile.valueProps.${index + 1}`] = value;
+  });
 
   const brandColors = decodeProfileBrandColors(profile);
   for (const [key, value] of Object.entries(brandColors)) {

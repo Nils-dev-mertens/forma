@@ -14,13 +14,26 @@ import {
   decodeProfileBrandColors,
   decodeProfileSocialLinks,
   decodeProfileCustomData,
+  decodeProfileBrandTones,
+  decodeProfileTargetAudience,
+  decodeProfileValueProps,
+  PALETTE_TYPES,
+  MAX_BRAND_DESCRIPTION_LENGTH,
+  MAX_VALUE_PROPS,
+  type PaletteType,
 } from "@repo/db"
 import { hashPassword } from "@repo/auth"
-import { saveProfileLogo, deleteProfileLogo } from "@repo/storage"
+import { saveProfileLogo, deleteProfileLogo, getProfileLogo } from "@repo/storage"
 import { maxImageBytes, nodeEnv } from "../../config"
 import multer from "multer"
+import { BrandScrapeError, downloadRemoteImage, scrapeBrandProfile } from "../../services/brandScrape"
+import { extractLogoPalette } from "../../services/logoPalette"
+import { normalizeWebsiteUrl } from "../../services/brandScrapeUtils"
+import { imageSize } from "image-size"
 
 const router: Router = Router()
+
+const MIN_LOGO_DIMENSION = 128
 
 const ALLOWED_IMAGE_TYPES = [
   "image/png",
@@ -44,6 +57,16 @@ const upload = multer({
   },
 })
 
+function imageDimensions(buffer: Buffer): { width: number; height: number } | null {
+  try {
+    const size = imageSize(buffer)
+    if (!size.width || !size.height) return null
+    return { width: size.width, height: size.height }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Build a response-safe profile object from a DB profile row.
  */
@@ -52,6 +75,12 @@ function formatProfile(profile: Profile | null) {
   return {
     displayName: profile.displayName,
     tagline: profile.tagline,
+    industry: profile.industry,
+    brandDescription: profile.brandDescription,
+    brandTones: decodeProfileBrandTones(profile),
+    targetAudience: decodeProfileTargetAudience(profile),
+    valueProps: decodeProfileValueProps(profile),
+    paletteType: profile.paletteType,
     brandColors: decodeProfileBrandColors(profile),
     logo: profile.logo,
     socialLinks: decodeProfileSocialLinks(profile),
@@ -116,6 +145,28 @@ function validateStringMap(
   for (const [key, entry] of Object.entries(value)) {
     if (typeof entry !== "string") {
       return { ok: false, error: `${name}.${key} must be a string` }
+    }
+  }
+  return { ok: true }
+}
+
+function validateStringList(
+  name: string,
+  value: unknown,
+  maxItems: number,
+): { ok: boolean; error?: string } {
+  if (!Array.isArray(value)) {
+    return { ok: false, error: `${name} must be an array of strings` }
+  }
+  if (value.length > maxItems) {
+    return { ok: false, error: `${name} can have at most ${maxItems} entries` }
+  }
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      return { ok: false, error: `${name} must only contain strings` }
+    }
+    if (entry.trim() === "") {
+      return { ok: false, error: `${name} entries cannot be empty` }
     }
   }
   return { ok: true }
@@ -536,6 +587,22 @@ router.post("/", async (req, res) => {
  *                 type: string
  *               tagline:
  *                 type: string
+ *               industry:
+ *                 type: string
+ *               brandDescription:
+ *                 type: string
+ *               brandTones:
+ *                 type: array
+ *                 items: { type: string }
+ *               targetAudience:
+ *                 type: array
+ *                 items: { type: string }
+ *               valueProps:
+ *                 type: array
+ *                 items: { type: string }
+ *               paletteType:
+ *                 type: string
+ *                 enum: [complementary, analogous, monochromatic, triadic, tetradic, split-complementary, custom]
  *               brandColors:
  *                 type: object
  *               socialLinks:
@@ -595,8 +662,19 @@ router.patch("/:userId/profile", async (req, res) => {
       return res.status(404).json({ error: "User not found" })
     }
 
-    const { displayName, tagline, brandColors, socialLinks, customData } =
-      req.body ?? {}
+    const {
+      displayName,
+      tagline,
+      industry,
+      brandDescription,
+      brandTones,
+      targetAudience,
+      valueProps,
+      paletteType,
+      brandColors,
+      socialLinks,
+      customData,
+    } = req.body ?? {}
 
     if (displayName !== undefined) {
       const check = validateStringField("displayName", displayName)
@@ -605,6 +683,40 @@ router.patch("/:userId/profile", async (req, res) => {
     if (tagline !== undefined) {
       const check = validateStringField("tagline", tagline)
       if (!check.ok) return res.status(400).json({ error: check.error })
+    }
+    if (industry !== undefined) {
+      const check = validateStringField("industry", industry)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+    }
+    if (brandDescription !== undefined) {
+      const check = validateStringField("brandDescription", brandDescription)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+      if (brandDescription.length > MAX_BRAND_DESCRIPTION_LENGTH) {
+        return res.status(400).json({
+          error: `brandDescription must be at most ${MAX_BRAND_DESCRIPTION_LENGTH} characters`,
+        })
+      }
+    }
+    if (brandTones !== undefined) {
+      const check = validateStringList("brandTones", brandTones, 12)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+    }
+    if (targetAudience !== undefined) {
+      const check = validateStringList("targetAudience", targetAudience, 20)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+    }
+    if (valueProps !== undefined) {
+      const check = validateStringList("valueProps", valueProps, MAX_VALUE_PROPS)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+    }
+    if (paletteType !== undefined) {
+      const check = validateStringField("paletteType", paletteType)
+      if (!check.ok) return res.status(400).json({ error: check.error })
+      if (!PALETTE_TYPES.includes(paletteType as PaletteType)) {
+        return res.status(400).json({
+          error: `paletteType must be one of: ${PALETTE_TYPES.join(", ")}`,
+        })
+      }
     }
     if (brandColors !== undefined) {
       const check = validateStringMap("brandColors", brandColors)
@@ -622,6 +734,12 @@ router.patch("/:userId/profile", async (req, res) => {
     const updates: Parameters<typeof updateProfile>[1] = {}
     if (displayName !== undefined) updates.displayName = displayName
     if (tagline !== undefined) updates.tagline = tagline
+    if (industry !== undefined) updates.industry = industry
+    if (brandDescription !== undefined) updates.brandDescription = brandDescription
+    if (brandTones !== undefined) updates.brandTones = brandTones
+    if (targetAudience !== undefined) updates.targetAudience = targetAudience
+    if (valueProps !== undefined) updates.valueProps = valueProps
+    if (paletteType !== undefined) updates.paletteType = paletteType as PaletteType
     if (brandColors !== undefined) updates.brandColors = brandColors
     if (socialLinks !== undefined) updates.socialLinks = socialLinks
     if (customData !== undefined) updates.customData = customData
@@ -778,5 +896,250 @@ router.post(
     }
   },
 )
+
+/**
+ * @openapi
+ * /api/users/{userId}/profile/scrape:
+ *   post:
+ *     summary: Scrape a website to pre-fill the brand profile
+ *     description: Fetches the homepage for the given URL and extracts metadata, brand colors, social links, and structured data. Nothing is persisted; the caller reviews the result and saves it through the profile update endpoint.
+ *     tags: [Users]
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [url]
+ *             properties:
+ *               url:
+ *                 type: string
+ *                 example: "https://example.com"
+ *     responses:
+ *       200:
+ *         description: Scraped brand data
+ *       400:
+ *         description: Invalid URL or unreachable website
+ *       404:
+ *         description: User not found
+ *       408:
+ *         description: Website timed out
+ */
+router.post("/:userId/profile/scrape", async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId)
+
+    if (isNaN(userId)) {
+      return res.status(400).json({ error: "Invalid user ID" })
+    }
+
+    if (nodeEnv !== "development") {
+      return res.status(403).json({
+        error: "Scraping websites requires authentication in production",
+      })
+    }
+
+    const user = await getUserById(userId)
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const rawUrl = req.body?.url
+    if (typeof rawUrl !== "string" || rawUrl.trim() === "") {
+      return res.status(400).json({ error: "url is required" })
+    }
+
+    const normalizedUrl = normalizeWebsiteUrl(rawUrl)
+    if (!normalizedUrl) {
+      return res.status(400).json({
+        error: "Enter a valid website URL, e.g. https://example.com",
+      })
+    }
+
+    const scrape = await scrapeBrandProfile(normalizedUrl)
+    return res.json({ success: true, scrape })
+  } catch (error) {
+    if (error instanceof BrandScrapeError) {
+      return res.status(error.status).json({ error: error.message })
+    }
+    logger.error({
+      message: "Failed to scrape website",
+      error: error,
+    })
+    return res.status(500).json({ error: "Failed to analyse the website" })
+  }
+})
+
+/**
+ * @openapi
+ * /api/users/{userId}/profile/logo/from-url:
+ *   post:
+ *     summary: Import a profile logo from a remote URL
+ *     description: Downloads the given image, stores it locally, and sets it as the profile logo.
+ *     tags: [Users]
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [url]
+ *             properties:
+ *               url:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Logo imported
+ *       400:
+ *         description: Invalid or unsupported image URL
+ *       404:
+ *         description: User not found
+ */
+router.post("/:userId/profile/logo/from-url", async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId)
+
+    if (isNaN(userId)) {
+      return res.status(400).json({ error: "Invalid user ID" })
+    }
+
+    if (nodeEnv !== "development") {
+      return res.status(403).json({
+        error: "Importing logos requires authentication in production",
+      })
+    }
+
+    const user = await getUserById(userId)
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const rawUrl = req.body?.url
+    if (typeof rawUrl !== "string" || rawUrl.trim() === "") {
+      return res.status(400).json({ error: "url is required" })
+    }
+
+    const image = await downloadRemoteImage(rawUrl.trim(), maxImageBytes)
+    const warnings: string[] = []
+    const dimensions = imageDimensions(image.buffer)
+    if (
+      dimensions &&
+      (dimensions.width < MIN_LOGO_DIMENSION || dimensions.height < MIN_LOGO_DIMENSION)
+    ) {
+      warnings.push(
+        `Imported logo is low resolution (${dimensions.width}\u00d7${dimensions.height}px)`,
+      )
+    }
+
+    const profile = await getProfileByUserId(userId)
+    const previousLogo = profile?.logo ?? null
+    const logoPath = await saveProfileLogo(userId, image.buffer, image.filename)
+
+    if (previousLogo) {
+      try {
+        await deleteProfileLogo(previousLogo)
+      } catch (error) {
+        logger.warn({
+          message: "Failed to delete old profile logo",
+          logo: previousLogo,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+
+    const updated = await updateProfile(userId, { logo: logoPath })
+    if (!updated) {
+      return res.status(500).json({ error: "Failed to update profile logo" })
+    }
+
+    return res.json({
+      success: true,
+      warnings,
+      user: await formatUserWithProfile(user),
+    })
+  } catch (error) {
+    if (error instanceof BrandScrapeError) {
+      return res.status(error.status).json({ error: error.message })
+    }
+    logger.error({
+      message: "Failed to import profile logo",
+      error: error,
+    })
+    return res.status(500).json({ error: "Failed to import the logo" })
+  }
+})
+
+/**
+ * @openapi
+ * /api/users/{userId}/profile/palette/from-logo:
+ *   post:
+ *     summary: Suggest palette colors from the stored logo
+ *     description: Extracts dominant colors from the profile logo (PNG or SVG) so they can seed the brand palette.
+ *     tags: [Users]
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Extracted colors plus warnings
+ *       400:
+ *         description: No logo uploaded
+ *       404:
+ *         description: User or logo file not found
+ */
+router.post("/:userId/profile/palette/from-logo", async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId)
+
+    if (isNaN(userId)) {
+      return res.status(400).json({ error: "Invalid user ID" })
+    }
+
+    if (nodeEnv !== "development") {
+      return res.status(403).json({
+        error: "Extracting palette colors requires authentication in production",
+      })
+    }
+
+    const user = await getUserById(userId)
+    if (!user) {
+      return res.status(404).json({ error: "User not found" })
+    }
+
+    const profile = await getProfileByUserId(userId)
+    if (!profile?.logo) {
+      return res.status(400).json({ error: "Upload a logo first" })
+    }
+
+    const buffer = await getProfileLogo(profile.logo)
+    if (!buffer) {
+      return res.status(404).json({ error: "Logo file not found" })
+    }
+
+    const palette = extractLogoPalette(buffer)
+    return res.json({ success: true, ...palette })
+  } catch (error) {
+    logger.error({
+      message: "Failed to extract palette from logo",
+      error: error,
+    })
+    return res.status(500).json({ error: "Failed to extract palette colors" })
+  }
+})
 
 export default router

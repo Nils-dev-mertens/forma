@@ -6,7 +6,9 @@ import {
   decodeProfileBrandColors,
   decodeProfileSocialLinks,
   decodeProfileCustomData,
-  type Profile,
+  decodeProfileBrandTones,
+  decodeProfileTargetAudience,
+  decodeProfileValueProps,
 } from "@repo/db";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,6 +19,12 @@ const ALLOWED_PROMPTS = ["template"];
 export interface ProfileContext {
   displayName: string;
   tagline: string;
+  industry: string;
+  brandDescription: string;
+  brandTones: string;
+  targetAudience: string;
+  valueProps: string;
+  paletteType: string;
   brandColors: string;
   socialLinks: string;
   customData: string;
@@ -29,6 +37,12 @@ export async function buildProfileContext(userId: number): Promise<ProfileContex
     return {
       displayName: "",
       tagline: "",
+      industry: "",
+      brandDescription: "",
+      brandTones: "",
+      targetAudience: "",
+      valueProps: "",
+      paletteType: "",
       brandColors: "{}",
       socialLinks: "{}",
       customData: "{}",
@@ -43,11 +57,34 @@ export async function buildProfileContext(userId: number): Promise<ProfileContex
     tagline: profile.tagline
       ? `{{ profile.tagline }} = ${profile.tagline}`
       : "",
+    industry: profile.industry
+      ? `{{ profile.industry }} = ${profile.industry}`
+      : "",
+    brandDescription: profile.brandDescription
+      ? `{{ profile.brandDescription }} = ${profile.brandDescription}`
+      : "",
+    brandTones: formatProfileList("brandTones", decodeProfileBrandTones(profile)),
+    targetAudience: formatProfileList(
+      "targetAudience",
+      decodeProfileTargetAudience(profile),
+    ),
+    valueProps: decodeProfileValueProps(profile)
+      .map((value, index) => `{{ profile.valueProps.${index + 1} }} = ${value}`)
+      .join("\n"),
+    paletteType: profile.paletteType
+      ? `{{ profile.paletteType }} = ${profile.paletteType}`
+      : "",
     brandColors: formatProfileTokens("brandColors", decodeProfileBrandColors(profile)),
     socialLinks: formatProfileTokens("socialLinks", decodeProfileSocialLinks(profile)),
     customData: formatProfileTokens("customData", decodeProfileCustomData(profile)),
     logo: profile.logo ? `{{ profile.logo }} = ${profile.logo}` : "",
   };
+}
+
+function formatProfileList(namespace: string, values: string[]): string {
+  return values.length > 0
+    ? `{{ profile.${namespace} }} = ${values.join(", ")}`
+    : "";
 }
 
 // Render a decoded profile map as "<placeholder> = <value>" lines so the model
@@ -73,6 +110,28 @@ function buildBrandContextBlock(context: ProfileContext): string {
     sections.push(
       `- Tagline (use this placeholder in the template):\n  ${context.tagline.trim()}`,
     );
+  }
+  if (context.industry.trim() !== "") {
+    sections.push(`- Industry (use this placeholder in the template):\n  ${context.industry.trim()}`);
+  }
+  if (context.brandDescription.trim() !== "") {
+    sections.push(
+      `- Brand description (use this placeholder for longer copy):\n  ${context.brandDescription.trim()}`,
+    );
+  }
+  if (context.brandTones.trim() !== "") {
+    sections.push(`- Brand tone of voice:\n  ${context.brandTones.trim()}`);
+  }
+  if (context.targetAudience.trim() !== "") {
+    sections.push(`- Target audience:\n  ${context.targetAudience.trim()}`);
+  }
+  if (context.valueProps.trim() !== "") {
+    sections.push(
+      `- Value propositions (each has its own numbered placeholder):\n  ${context.valueProps.split("\n").join("\n  ")}`,
+    );
+  }
+  if (context.paletteType.trim() !== "") {
+    sections.push(`- Palette harmony type:\n  ${context.paletteType.trim()}`);
   }
   if (context.brandColors.trim() !== "") {
     sections.push(

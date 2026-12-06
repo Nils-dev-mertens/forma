@@ -18,6 +18,13 @@ export const profiles = sqliteTable('profiles', {
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }).unique(),
   displayName: text('display_name'),
   tagline: text('tagline'),
+  // Structured brand context used to steer template generation.
+  industry: text('industry'),
+  brandDescription: text('brand_description'),
+  brandTones: text('brand_tones').notNull().default('[]'),
+  targetAudience: text('target_audience').notNull().default('[]'),
+  valueProps: text('value_props').notNull().default('[]'),
+  paletteType: text('palette_type'),
   brandColors: text('brand_colors').notNull(),
   logo: text('logo'),
   socialLinks: text('social_links').notNull(),

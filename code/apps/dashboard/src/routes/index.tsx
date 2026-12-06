@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { buttonVariants } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth"
 import { getUser } from "@/lib/api/profile"
+import { COMPLETENESS_DASHBOARD_THRESHOLD, brandCompleteness } from "@/lib/brand"
 import { getSets } from "@/lib/api/sets"
 import { getTemplates } from "@/lib/api/templates"
 
@@ -45,6 +46,7 @@ function DashboardPage() {
   })
 
   const profile = profileData?.user.profile
+  const completeness = brandCompleteness(profile)
   const displayName = profile?.displayName ?? user?.username ?? "there"
   const loading = authLoading || profileLoading || setsLoading || templatesLoading
   const hasError = profileError || setsError || templatesError
@@ -131,6 +133,33 @@ function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {completeness.percent < COMPLETENESS_DASHBOARD_THRESHOLD && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardHeader>
+            <CardTitle>Your profile is {completeness.percent}% complete</CardTitle>
+            <CardDescription>
+              {completeness.nextField
+                ? `Add your ${completeness.nextField.label.toLowerCase()} to reach ${completeness.percentWithNextField}% — richer brand context produces better templates.`
+                : "Add more brand context to improve template generation."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-all"
+                style={{ width: `${completeness.percent}%` }}
+              />
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {completeness.filled} of {completeness.total} fields filled
+            </span>
+            <Link to="/profile" className={buttonVariants({ variant: "outline" })}>
+              Complete profile
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       {!user.onboardingCompleted && (
         <Card className="border-primary/30 bg-primary/5">
